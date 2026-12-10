@@ -5,15 +5,16 @@ import { generateVersion, keptParts } from '../../lib/generate';
 import { capacityCheck } from '../../lib/engine';
 import { parseScheduleCSV } from '../../lib/io';
 import { previousMonthVersions } from '../../lib/continuity';
-import { formatShortDate, monthLabel } from '../../lib/dates';
-import { Card } from '../ui';
+import { formatDayLabel, formatShortDate, monthLabel } from '../../lib/dates';
+import type { FullDayChange } from '../../state/useAppState';
+import { Card, ToastFn } from '../ui';
 import { PlanPanel } from './PlanPanel';
 import { VersionList } from './VersionList';
 import { VersionView } from './VersionView';
 import { ContextEditor } from './ContextEditor';
 import { useI18n } from '../../i18n';
 
-export const ScheduleTab: React.FC<{ app: AppState; toast: (text: string, tone?: 'ok' | 'error') => void }> = ({ app, toast }) => {
+export const ScheduleTab: React.FC<{ app: AppState; toast: ToastFn }> = ({ app, toast }) => {
   const { employees, config, ui, continuity, currentVersion, monthVersions, versions } = app;
   const { year, month } = ui;
   const [generating, setGenerating] = useState(false);
@@ -62,6 +63,15 @@ export const ScheduleTab: React.FC<{ app: AppState; toast: (text: string, tone?:
     }
   };
 
+  // A hand edit made the day a full-shift day: say so, with an undo
+  const fullDayNotice = (versionId: string, change: FullDayChange | null) => {
+    if (!change) return;
+    toast(t('fit.fullDay', { date: formatDayLabel(change.date), count: change.morning }), 'ok', {
+      label: t('ui.undo'),
+      run: () => app.setDayStaffing(versionId, change.date, change.before),
+    });
+  };
+
   const setContinuityMode = (mode: 'auto' | 'none') => app.setMonthSetup(s => ({ ...s, continuity: mode, released: undefined }));
   const contextInitial = { ...continuity.history, ...continuity.carried };
 
@@ -106,13 +116,14 @@ export const ScheduleTab: React.FC<{ app: AppState; toast: (text: string, tone?:
             version={currentVersion}
             employees={employees}
             config={config}
-            setConfig={app.setConfig}
             sheetNotes={app.sheetNotes}
             setSheetNotes={app.setSheetNotes}
             calendarMode={ui.calendarMode}
             setCalendarMode={m => app.setUi(u => ({ ...u, calendarMode: m }))}
-            onAssign={(date, shift, empId, replaceId) => app.assign(currentVersion.id, date, shift, empId, replaceId)}
-            onRemove={(date, empId) => app.unassign(currentVersion.id, date, empId)}
+            onAssign={(date, shift, empId, replaceId) => fullDayNotice(currentVersion.id, app.assign(currentVersion.id, date, shift, empId, replaceId))}
+            onRemove={(date, empId) => fullDayNotice(currentVersion.id, app.unassign(currentVersion.id, date, empId))}
+            onDayStaffing={(date, s, day) => app.setDayStaffing(currentVersion.id, date, s, day)}
+            onAdoptRules={schedule => app.adoptRules(currentVersion.id, schedule)}
             onTogglePin={(date, empId) => app.togglePin(currentVersion.id, date, empId)}
             onToggleLock={date => app.toggleLock(currentVersion.id, date)}
             onFinal={() => app.markFinal(currentVersion.id)}

@@ -1,6 +1,6 @@
 // Defaults, normalization of saved data, and per-date rule lookup.
 import {
-  DailyTiming, Employee, Priorities, PriorityLevel, Requirement, ShiftConfig, SpecialDay, WorkerPreference
+  DailyTiming, Employee, Priorities, PriorityLevel, Requirement, ScheduleVersion, ShiftConfig, SpecialDay, WorkerPreference
 } from '../types';
 import { isDateKey, weekdayOf } from './dates';
 
@@ -174,6 +174,20 @@ export const normalizeConfig = (raw: any): ShiftConfig => {
   };
 };
 
+// Sets (or, with null, clears) one date's special-day settings
+export const withSpecialDay = (config: ShiftConfig, date: string, s: SpecialDay | null): ShiftConfig => {
+  const specialDays = { ...(config.specialDays || {}) };
+  if (s) specialDays[date] = s; else delete specialDays[date];
+  return { ...config, specialDays };
+};
+
+// Rules a version is judged by: the weekly rules it was generated with, plus
+// the current special days (closures/holidays are facts about dates).
+export const effectiveConfig = (version: ScheduleVersion, current: ShiftConfig): ShiftConfig => ({
+  ...(version.configSnapshot || current),
+  specialDays: current.specialDays,
+});
+
 export const getPriorities = (config: ShiftConfig): Priorities => ({ ...DEFAULT_PRIORITIES, ...(config.priorities || {}) });
 
 // ---------- Rules for a specific date ----------
@@ -204,6 +218,9 @@ export interface DayPlan {
   special: boolean;
   // Solo day: exactly one worker covers the whole window
   solo: boolean;
+  // Full-shift day: only one shift has places, so it covers the whole window
+  // (e.g. 2 in the morning and no night shift)
+  fullDay: boolean;
   // Planned hours per worker on this day
   plannedHours: number;
 }
@@ -229,6 +246,7 @@ export const dayPlan = (config: ShiftConfig, date: string): DayPlan => {
     label: s?.label,
     special: !!s,
     solo: req.day + req.night === 1,
+    fullDay: (req.day > 0) !== (req.night > 0),
     plannedHours: both ? splitShiftHours(window) : window,
   };
 };

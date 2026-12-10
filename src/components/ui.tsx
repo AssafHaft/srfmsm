@@ -220,7 +220,9 @@ export const MenuItem: React.FC<{ onClick: () => void; icon?: React.ReactNode; c
 );
 
 // Toasts
-export interface ToastMsg { id: number; text: string; tone: 'ok' | 'error' }
+export interface ToastAction { label: string; run: () => void }
+export interface ToastMsg { id: number; text: string; tone: 'ok' | 'error'; action?: ToastAction }
+export type ToastFn = (text: string, tone?: 'ok' | 'error', action?: ToastAction) => void;
 
 export const Toasts: React.FC<{ items: ToastMsg[]; onDismiss: (id: number) => void }> = ({ items, onDismiss }) => {
   const { t } = useI18n();
@@ -229,7 +231,12 @@ export const Toasts: React.FC<{ items: ToastMsg[]; onDismiss: (id: number) => vo
     {items.map(m => (
       <div key={m.id} className={cx('rounded-lg px-4 py-3 text-sm shadow-lg flex items-start justify-between gap-3', m.tone === 'ok' ? 'bg-slate-900 text-white' : 'bg-red-600 text-white')}>
         <span className="whitespace-pre-line" dir="auto">{m.text}</span>
-        <button type="button" aria-label={t('ui.dismiss')} onClick={() => onDismiss(m.id)} className="opacity-70 hover:opacity-100"><X className="w-4 h-4" /></button>
+        <span className="flex items-center gap-2 shrink-0">
+          {m.action && (
+            <button type="button" onClick={() => { m.action!.run(); onDismiss(m.id); }} className="rounded-md bg-white/15 px-2 py-0.5 text-xs font-semibold hover:bg-white/25">{m.action.label}</button>
+          )}
+          <button type="button" aria-label={t('ui.dismiss')} onClick={() => onDismiss(m.id)} className="opacity-70 hover:opacity-100"><X className="w-4 h-4" /></button>
+        </span>
       </div>
     ))}
   </div>
@@ -240,10 +247,10 @@ export function useToasts() {
   const [items, setItems] = useState<ToastMsg[]>([]);
   const nextId = useRef(1);
   const dismiss = (id: number) => setItems(p => p.filter(t => t.id !== id));
-  const push = (text: string, tone: 'ok' | 'error' = 'ok') => {
+  const push: ToastFn = (text, tone = 'ok', action) => {
     const id = nextId.current++;
-    setItems(p => [...p, { id, text, tone }]);
-    setTimeout(() => dismiss(id), tone === 'ok' ? 3500 : 7000);
+    setItems(p => [...p, { id, text, tone, action }]);
+    setTimeout(() => dismiss(id), action ? 10000 : tone === 'ok' ? 3500 : 7000);
   };
   return { items, push, dismiss };
 }

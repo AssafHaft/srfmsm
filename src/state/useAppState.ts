@@ -1,10 +1,11 @@
 // All persistent app state and the actions that change it.
 import { useCallback, useMemo } from 'react';
 import {
-  DailySchedule, Employee, MonthSetup, ScheduleVersion, SheetNotes, ShiftConfig, ShiftType
+  DailySchedule, Employee, MonthSetup, ScheduleVersion, SheetNotes, ShiftConfig, ShiftType, SpecialDay
 } from '../types';
 import { STORAGE_KEYS, usePersistentState } from '../lib/storage';
-import { defaultConfig, defaultEmployees, normalizeConfig } from '../lib/config';
+import { defaultConfig, defaultEmployees, effectiveConfig, normalizeConfig, withSpecialDay } from '../lib/config';
+import { fullDayFromEdit } from '../lib/fitDay';
 import { emptySheetNotes, normalizeEmployees, normalizeMonthSetups, normalizeSheetNotes, normalizeVersions } from '../lib/io';
 import { monthKey } from '../lib/dates';
 import { legacyStats } from '../lib/stats';
@@ -45,6 +46,31 @@ const normalizeUi = (raw: unknown): UiState => {
 // A hand-edited carried-over day is no longer last month's copy: it becomes
 // the manager's own day, so regenerating keeps the edit.
 const ownDay = (d: DailySchedule): DailySchedule => (d.carried ? { ...d, carried: undefined } : d);
+
+// A day the manager turned into a full-shift day by hand, and how it was set
+// before (for undo)
+export interface FullDayChange {
+  date: string;
+  before: SpecialDay | null;
+  morning: number; // people in the morning now
+}
+
+const assignTo = (shift: ShiftType, empId: string, replaceId?: string) => (d: DailySchedule): DailySchedule => {
+  let dayShift = d.dayShift.filter(id => id !== empId);
+  let nightShift = d.nightShift.filter(id => id !== empId);
+  if (replaceId) {
+    dayShift = dayShift.filter(id => id !== replaceId);
+    nightShift = nightShift.filter(id => id !== replaceId);
+  }
+  if (shift === ShiftType.DAY) dayShift = [...dayShift, empId]; else nightShift = [...nightShift, empId];
+  const pinned = [...new Set([...(d.pinned || []).filter(id => id !== replaceId), empId])];
+  return ownDay({ ...d, dayShift, nightShift, pinned });
+};
+
+const unassignFrom = (empId: string) => (d: DailySchedule): DailySchedule => {
+  const pinned = (d.pinned || []).filter(id => id !== empId);
+  return ownDay({ ...d, dayShift: d.dayShift.filter(id => id !== empId), nightShift: d.nightShift.filter(id => id !== empId), pinned: pinned.length ? pinned : undefined });
+};
 
 const withStats = (v: ScheduleVersion, schedule: DailySchedule[]): ScheduleVersion => {
   const ids = new Set(Object.keys(v.stats || {}));
@@ -114,28 +140,51 @@ export function useAppState() {
   }, [updateVersion]);
 
 
+  // A day's special-day settings changed together with this version: the
+  // version's own copy of the rules follows, so it is not shown as out of date
+  const setVersionSpecial = useCallback((versionId: string, date: string, s: SpecialDay | null, day?: DailySchedule) => {
+    updateVersion(versionId, v => {
+      const configSnapshot = v.configSnapshot ? withSpecialDay(v.configSnapshot, date, s) : v.configSnapshot;
+      const schedule = day ? v.schedule.map(d => (d.date === date ? day : d)) : v.schedule;
+      return withStats({ ...v, configSnapshot }, schedule);
+    });
+  }, [updateVersion]);
+
+  // Edit a day by hand. When the edit leaves 2+ people in the morning and
+  // nobody at night, the day becomes a full-shift day (no night shift).
+  const editByHand = useCallback((versionId: string, date: string, fn: (d: DailySchedule) => DailySchedule): FullDayChange | null => {
+    const v = versions.find(x => x.id === versionId);
+    const before = v?.schedule.find(d => d.date === date);
+    editDay(versionId, date, fn);
+    if (!v || !before) return null;
+    const full = fullDayFromEdit(before, fn(before), effectiveConfig(v, config));
+    if (!full) return null;
+    const prev = config.specialDays?.[date] || null;
+    setConfig(c => withSpecialDay(c, date, full));
+    setVersionSpecial(versionId, date, full);
+    return { date, before: prev, morning: full.day ?? 0 };
+  }, [versions, config, editDay, setConfig, setVersionSpecial]);
+
   // Put a worker on a shift (moving them if they already work that day).
   // Manual choices are pinned so regenerating keeps them.
-  const assign = useCallback((versionId: string, date: string, shift: ShiftType, empId: string, replaceId?: string) => {
-    editDay(versionId, date, d => {
-      let dayShift = d.dayShift.filter(id => id !== empId);
-      let nightShift = d.nightShift.filter(id => id !== empId);
-      if (replaceId) {
-        dayShift = dayShift.filter(id => id !== replaceId);
-        nightShift = nightShift.filter(id => id !== replaceId);
-      }
-      if (shift === ShiftType.DAY) dayShift = [...dayShift, empId]; else nightShift = [...nightShift, empId];
-      const pinned = [...new Set([...(d.pinned || []).filter(id => id !== replaceId), empId])];
-      return ownDay({ ...d, dayShift, nightShift, pinned });
-    });
-  }, [editDay]);
+  const assign = useCallback((versionId: string, date: string, shift: ShiftType, empId: string, replaceId?: string) =>
+    editByHand(versionId, date, assignTo(shift, empId, replaceId)), [editByHand]);
 
-  const unassign = useCallback((versionId: string, date: string, empId: string) => {
-    editDay(versionId, date, d => {
-      const pinned = (d.pinned || []).filter(id => id !== empId);
-      return ownDay({ ...d, dayShift: d.dayShift.filter(id => id !== empId), nightShift: d.nightShift.filter(id => id !== empId), pinned: pinned.length ? pinned : undefined });
-    });
-  }, [editDay]);
+  const unassign = useCallback((versionId: string, date: string, empId: string) =>
+    editByHand(versionId, date, unassignFrom(empId)), [editByHand]);
+
+  // Staffing of one date changed from the schedule: save it and, when given,
+  // the day as fitted to it (the manager confirmed any moves or removals)
+  const setDayStaffing = useCallback((versionId: string, date: string, s: SpecialDay | null, day?: DailySchedule) => {
+    setConfig(c => withSpecialDay(c, date, s));
+    setVersionSpecial(versionId, date, s, day);
+  }, [setConfig, setVersionSpecial]);
+
+  // Judge a version by the current rules from now on, with its days fitted
+  // to the new staffing (the manager confirmed the changes)
+  const adoptRules = useCallback((versionId: string, schedule: DailySchedule[]) => {
+    updateVersion(versionId, v => withStats({ ...v, configSnapshot: JSON.parse(JSON.stringify(config)) }, schedule));
+  }, [updateVersion, config]);
 
   const togglePin = useCallback((versionId: string, date: string, empId: string) => {
     editDay(versionId, date, d => {
@@ -197,6 +246,7 @@ export function useAppState() {
     ui, setUi, setTab, setLang, goToMonth,
     monthVersions, currentVersion, continuity,
     assign, unassign, togglePin, toggleLock, markFinal, renameVersion, deleteVersion, addVersion,
+    setDayStaffing, adoptRules,
     storageError,
   };
 }

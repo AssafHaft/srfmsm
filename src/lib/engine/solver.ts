@@ -170,7 +170,7 @@ export class Solver {
         const av = w.avail[g];
         if (av === 0) viol++;
         if (k === DAY ? !w.canDay : !w.canNight) viol++;
-        if (prev === NIGHT && (k === DAY || P.solo[g])) viol++;
+        if (prev === NIGHT && (k === DAY || P.fullDay[g])) viol++;
         if (prev) {
           if (blockMode && prev !== k) viol++;
           run++;

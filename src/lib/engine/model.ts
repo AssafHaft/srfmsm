@@ -70,6 +70,7 @@ export interface Problem {
   reqDay: Int16Array;
   reqNight: Int16Array;
   solo: Int8Array;        // 0, or the kind of the single slot on a solo day
+  fullDay: Uint8Array;    // 1 when only one shift has places (it starts in the morning)
   hours: Float64Array;    // planned hours per worker on each day
   emptyWeight: Float64Array; // cost of one unfilled slot on each day
   week: Int16Array;       // index of the grid week
@@ -136,6 +137,7 @@ export function buildProblem(input: ProblemInput): Problem {
   const reqDay = new Int16Array(G);
   const reqNight = new Int16Array(G);
   const solo = new Int8Array(G);
+  const fullDay = new Uint8Array(G);
   const hours = new Float64Array(G);
   const week = new Int16Array(G);
   const ghostDay = new Int16Array(G);
@@ -148,6 +150,7 @@ export function buildProblem(input: ProblemInput): Problem {
     reqDay[g] = plan.req.day;
     reqNight[g] = plan.req.night;
     solo[g] = plan.solo ? (plan.req.night === 1 ? NIGHT : DAY) : 0;
+    fullDay[g] = plan.fullDay ? 1 : 0;
     hours[g] = plan.plannedHours;
     week[g] = Math.floor(g / 7);
     if (input.locked?.[date]) locked[g] = 1;
@@ -250,7 +253,7 @@ export function buildProblem(input: ProblemInput): Problem {
   });
 
   const problem: Problem = {
-    year, month, dates, G, inMonth, premium, locked, reqDay, reqNight, solo, hours, week, weeks,
+    year, month, dates, G, inMonth, premium, locked, reqDay, reqNight, solo, fullDay, hours, week, weeks,
     ghostDay, ghostNight, workers, W: workers.length,
     emptyWeight: new Float64Array(G),
     maxConsecutive: rules.maxConsecutive,
