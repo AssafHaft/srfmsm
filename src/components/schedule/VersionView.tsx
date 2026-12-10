@@ -2,19 +2,21 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle, CalendarCheck, CalendarDays, CheckCircle2, ClipboardCopy, Download, FileSpreadsheet, LayoutGrid, List, Printer, Scale, Sheet, Star, Wallet
 } from 'lucide-react';
-import { Employee, ScheduleVersion, SheetNotes, ShiftConfig, ShiftType } from '../../types';
+import { DailySchedule, Employee, ScheduleVersion, SheetNotes, ShiftConfig, ShiftType, SpecialDay } from '../../types';
 import { formatDateTime, formatDayLabel, formatShortDate } from '../../lib/dates';
 import { downloadFile, scheduleToCSV, scheduleToText, scheduleWorkbook, XLSX_TYPE } from '../../lib/io';
 import { buildTeamSheet, teamSheetFileName, teamSheetXlsx } from '../../lib/teamSheet';
 import { connecteamFileName, teamSheetToConnecteam } from '../../lib/connecteam';
 import { TeamSheetView } from './TeamSheetView';
 import { calculatePayroll } from '../../lib/payroll';
-import { Badge, Button, Card, Menu, MenuItem, Modal, Segmented, cx, isEmbedded } from '../ui';
+import { Badge, Button, Card, Menu, MenuItem, Modal, Segmented, ToastFn, cx, isEmbedded, useConfirm } from '../ui';
 import { CalendarView } from './CalendarView';
 import { AssignDialog, SlotRef } from './AssignDialog';
 import { FairnessTable, PayrollTable } from './Tables';
 import { makePeople, rulesChangedSince, useVersionInsights } from './derived';
-import { applySpecialDays, SpecialDayForm } from '../RulesTab';
+import { SpecialDayForm } from '../RulesTab';
+import { effectiveConfig, withSpecialDay } from '../../lib/config';
+import { DayFitChange, fitDay, fitSchedule, hasChanges } from '../../lib/fitDay';
 import { useI18n } from '../../i18n';
 
 type View = 'calendar' | 'sheet' | 'fairness' | 'payroll';
@@ -23,7 +25,6 @@ export const VersionView: React.FC<{
   version: ScheduleVersion;
   employees: Employee[];
   config: ShiftConfig;
-  setConfig: (c: ShiftConfig) => void;
   sheetNotes: SheetNotes;
   setSheetNotes: (update: (n: SheetNotes) => SheetNotes) => void;
   calendarMode: 'grid' | 'list';
@@ -33,8 +34,11 @@ export const VersionView: React.FC<{
   onTogglePin: (date: string, empId: string) => void;
   onToggleLock: (date: string) => void;
   onFinal: () => void;
-  toast: (text: string, tone?: 'ok' | 'error') => void;
-}> = ({ version, employees, config, setConfig, sheetNotes, setSheetNotes, calendarMode, setCalendarMode, onAssign, onRemove, onTogglePin, onToggleLock, onFinal, toast }) => {
+  // Staffing of one date changed; `day` is the day fitted to it, if it changed
+  onDayStaffing: (date: string, s: SpecialDay | null, day?: DailySchedule) => void;
+  onAdoptRules: (schedule: DailySchedule[]) => void;
+  toast: ToastFn;
+}> = ({ version, employees, config, sheetNotes, setSheetNotes, calendarMode, setCalendarMode, onAssign, onRemove, onTogglePin, onToggleLock, onFinal, onDayStaffing, onAdoptRules, toast }) => {
   const [view, setView] = useState<View>('calendar');
   const { t, lang } = useI18n();
   const [slot, setSlot] = useState<SlotRef | null>(null);
@@ -78,6 +82,50 @@ export const VersionView: React.FC<{
     downloadFile(connecteamFileName(sheet), csv, 'text/csv;charset=utf-8');
     toast(t('v.connecteamDone', { count: rows }));
   };
+  const confirm = useConfirm();
+  const shiftName = (s: ShiftType) => (s === ShiftType.DAY ? t('s.day') : t('s.night'));
+  // One line per move or removal, at most 15
+  const describeChanges = (changes: DayFitChange[]) => {
+    const lines: string[] = [];
+    changes.forEach(c => {
+      const when = changes.length > 1 ? `${formatShortDate(c.date)}: ` : '';
+      c.moved.forEach(m => lines.push(when + t('fit.moved', { name: people.nameOf(m.id), from: shiftName(m.from), to: shiftName(m.to) })));
+      c.removed.forEach(r => lines.push(when + t('fit.removed', { name: people.nameOf(r.id), shift: shiftName(r.from) })));
+    });
+    const shown = lines.slice(0, 15).map(l => `• ${l}`);
+    if (lines.length > 15) shown.push(t('fit.more', { count: lines.length - 15 }));
+    return shown.join('\n');
+  };
+
+  // Day settings saved from the schedule: fit the day to its new staffing,
+  // after the manager sees who would be moved or taken off
+  const saveDayStaffing = async (date: string, s: SpecialDay | null) => {
+    const fit = fitDay(version.schedule, date, effectiveConfig(version, withSpecialDay(config, date, s)), employees, version.history);
+    if (fit && hasChanges(fit.change)) {
+      const ok = await confirm({
+        title: t('fit.dayTitle', { date: formatDayLabel(date) }),
+        message: `${t('fit.intro')}\n${describeChanges([fit.change])}\n\n${t('fit.onlyThis')}`,
+        confirmLabel: t('fit.apply'),
+      });
+      if (!ok) return;
+      onDayStaffing(date, s, fit.day);
+    } else {
+      onDayStaffing(date, s);
+    }
+    setDayEdit(null);
+  };
+
+  // Use the current rules in this version without regenerating it
+  const adoptRules = async () => {
+    const { schedule, changes } = fitSchedule(version, config, employees);
+    const ok = await confirm({
+      title: t('fit.rulesTitle'),
+      message: `${changes.length ? `${t('fit.intro')}\n${describeChanges(changes)}` : t('fit.rulesNone')}\n\n${t('fit.rulesNote')}`,
+      confirmLabel: t('fit.apply'),
+    });
+    if (ok) onAdoptRules(schedule);
+  };
+
   const copyText = async () => {
     try {
       await navigator.clipboard.writeText(scheduleToText(version, people.nameOf));
@@ -161,8 +209,9 @@ export const VersionView: React.FC<{
         )}
 
         {changed && (
-          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 print:hidden">
-            {t('v.rulesChanged')}
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 print:hidden flex flex-wrap items-center justify-between gap-2">
+            <span>{t('v.rulesChanged')}</span>
+            <Button size="sm" onClick={adoptRules}>{t('v.applyRules')}</Button>
           </div>
         )}
       </Card>
@@ -232,7 +281,7 @@ export const VersionView: React.FC<{
             initial={config.specialDays?.[dayEdit]}
             allowRange={false}
             onCancel={() => setDayEdit(null)}
-            onSave={(dates, s) => { setConfig(applySpecialDays(config, dates, s)); setDayEdit(null); }}
+            onSave={(_dates, s) => saveDayStaffing(dayEdit, s)}
           />
         </Modal>
       )}

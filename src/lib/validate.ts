@@ -128,8 +128,8 @@ export function validateSchedule(
       if (k === ShiftType.NIGHT && e.preference === WorkerPreference.PREFERS_DAY) push('prefersType', 'info', tr('v.prefersDay', { name: e.name }));
       if (e.active === false) push('inactive', 'info', tr('v.inactive', { name: e.name }));
 
-      if (prev === ShiftType.NIGHT && (k === ShiftType.DAY || plan.solo)) {
-        push('dayAfterNight', 'error', plan.solo && k === ShiftType.NIGHT ? tr('v.fullDayAfterNight') : tr('v.dayAfterNight'));
+      if (prev === ShiftType.NIGHT && (k === ShiftType.DAY || plan.fullDay)) {
+        push('dayAfterNight', 'error', plan.fullDay && k === ShiftType.NIGHT ? tr('v.fullDayAfterNight') : tr('v.dayAfterNight'));
       } else if (rules.blockMode && prev && prev !== k) {
         push('mixedRun', 'warning', tr('v.mixedRun'));
       }

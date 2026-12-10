@@ -64,7 +64,7 @@ const ShiftBlock: React.FC<{ shift: ShiftType } & CellProps> = props => {
   const missing = soloCovered ? 0 : Math.max(0, required - ids.length);
   if (required === 0 && ids.length === 0) return null;
   const isDay = shift === ShiftType.DAY;
-  const label = plan.solo && required > 0 ? t('s.fullDay') : isDay ? t('s.day') : t('s.night');
+  const label = plan.fullDay && required > 0 ? t('s.fullDay') : isDay ? t('s.day') : t('s.night');
   return (
     <div className={cx('rounded-md p-1 border', isDay ? 'bg-amber-50/70 border-amber-100' : 'bg-indigo-50/70 border-indigo-100')}>
       <div className={cx('flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide mb-0.5', isDay ? 'text-amber-700' : 'text-indigo-700')}>

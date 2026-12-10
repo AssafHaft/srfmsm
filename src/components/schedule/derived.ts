@@ -3,14 +3,10 @@ import { useMemo } from 'react';
 import { Employee, ScheduleVersion, ShiftConfig } from '../../types';
 import { validateSchedule, ValidationResult } from '../../lib/validate';
 import { computeStats, fairnessSummary, FairnessSummary, WorkerStats } from '../../lib/stats';
+import { effectiveConfig } from '../../lib/config';
 import { translate, useI18n } from '../../i18n';
 
-// Rules a version is judged by: the weekly rules it was generated with, plus
-// the current special days (closures/holidays are facts about dates).
-export const effectiveConfig = (version: ScheduleVersion, current: ShiftConfig): ShiftConfig => ({
-  ...(version.configSnapshot || current),
-  specialDays: current.specialDays,
-});
+export { effectiveConfig };
 
 export interface People {
   nameOf: (id: string) => string;

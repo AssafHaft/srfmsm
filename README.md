@@ -48,6 +48,14 @@ from this app, type in how last month ended, or start fresh.
 - Tap a name to replace or remove it; tap an unfilled slot to assign someone. The picker
   ranks people by fit and shows which rules a choice would break.
 - Manual choices are pinned; lock a whole day to keep it. Both survive **Generate new version**.
+- Change a single day's staffing from the calendar or team sheet (tap the date or its gear): more
+  places show up as unfilled; fewer places take people off, or move them to the other shift when it
+  has room and the move breaks no rule. The app lists every move and removal and asks first.
+  Morning only (e.g. 2 in the morning, 0 at night) makes it a full-shift day.
+- Editing by hand so a day has 2+ people in the morning and nobody at night turns it into a
+  full-shift day automatically (with Undo).
+- When the weekly rules change after generating, **Apply to this version** fits the existing
+  schedule to them without regenerating (locked days and last month's days stay as they are).
 - Each generation is a new version with a quick quality line (unfilled slots, rule issues,
   distance from fair share). Mark the one you publish as final.
 - Views: calendar (month grid or list), fairness table, payroll estimate (regular up to
